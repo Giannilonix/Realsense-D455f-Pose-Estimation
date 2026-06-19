@@ -1,0 +1,26 @@
+# ============================================================
+#  requirements.txt — macOS Apple Silicon (M1/M2/M3)
+# ============================================================
+#
+#  STEP 1 - Installa dipendenze:
+#    /opt/anaconda3/bin/pip install -r requirements.txt
+#
+#  STEP 2 - Binding RealSense (scegli UNO):
+#    Opzione A - wheel precompilata (Python <= 3.12):
+#      pip install pyrealsense2-macosx
+#
+#    Opzione B - build da sorgente (Python 3.13, consigliata):
+#      bash build_from_source.sh
+#
+#  STEP 3 - Avvio (sudo obbligatorio su macOS):
+#    sudo /opt/anaconda3/bin/python main.py
+#
+# ============================================================
+
+opencv-python>=4.8.0
+numpy>=1.24.0,<2.0.0
+Pillow>=10.0.0
+PyQt5>=5.15.0
+mediapipe>=0.10.0
+scipy>=1.11.0
+pybind11>=2.11.0

@@ -1,0 +1,40 @@
+# ============================================================
+#  requirements_orin.txt — Jetson AGX Orin 64GB (JetPack 6.x)
+# ============================================================
+#
+#  PRE-REQUISITI (da fare prima):
+#    sudo apt-get update
+#    sudo apt-get install -y python3-pyrealsense2 libusb-1.0-0-dev
+#    sudo apt-get install -y python3-pyqt5 python3-opencv
+#
+#  INSTALLAZIONE pip:
+#    pip install -r requirements_orin.txt
+#
+#  AVVIO (no sudo necessario su Linux con regole udev):
+#    python main.py
+#
+# ============================================================
+
+# RealSense — usa il pacchetto sistema (apt) oppure:
+# pyrealsense2>=2.54.0  # se non installato via apt
+
+# Computer Vision
+opencv-python>=4.8.0
+numpy>=1.24.0
+Pillow>=10.0.0
+
+# GUI
+PyQt5>=5.15.0
+
+# Pose Estimation
+mediapipe>=0.10.0
+scipy>=1.11.0
+
+# PyTorch — installare dalla pagina ufficiale NVIDIA JetPack:
+# https://developer.nvidia.com/embedded/jetpack
+# torch (preinstallato in JetPack 6.x)
+# torchvision (preinstallato in JetPack 6.x)
+
+# MMPose con CUDA su Orin:
+# pip install mmcv==2.1.0 -f https://download.openmmlab.com/mmcv/dist/cu118/torch2.1/index.html
+# pip install mmpose mmdet
