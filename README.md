@@ -1,122 +1,150 @@
 # RealSense D455f Studio
 
-Applicazione Python per streaming, calibrazione, registrazione e body tracking con Intel RealSense D455f.
+A Python/PyQt5 desktop app for streaming, calibration, recording and body tracking
+with the Intel RealSense D455f depth camera. Runs on macOS Apple Silicon and on
+NVIDIA Jetson AGX Orin.
 
-## Stato dopo il riavvio del 13 novembre 2026
+![Pipeline](assets/realsense-d455f-pipeline.png)
 
-L'utente ha confermato il funzionamento dell'app anche dopo chiusura e riapertura,
-con RGB e depth a 640×480, 30 FPS, colore BGR8 e MediaPipe Full.
-Il profilo salvato in `discovered_config.json` viene caricato direttamente.
+## Current status (13 November 2026)
 
-La scansione massiva dei profili resta disabilitata: durante una scansione precedente
-si è verificato un kernel panic con `IOUSBHostFamily` nello stack.
-La causa del riavvio resta da chiarire; il funzionamento osservato non costituisce
-una verifica di stabilità prolungata. Un subprocess non isola il kernel.
-Vedi il [contesto dell'incidente](../project_context/CONTEXT.md).
+The app has been confirmed working after a full close/reopen, with RGB and depth
+at 640×480, 30 FPS, BGR8 color and MediaPipe Full. The profile saved in
+`discovered_config.json` is loaded directly at startup.
 
-## Scelta dei profili video
+Bulk profile scanning stays **disabled**: an earlier scan caused a kernel panic with
+`IOUSBHostFamily` in the stack. The root cause is still unknown, and the observed
+behavior is not a long-run stability test. A subprocess does not isolate the kernel.
+See the [incident context](../project_context/CONTEXT.md).
 
-La barra sotto il dispositivo contiene i selettori **Colore** e **Depth (Z16)**,
-con risoluzione, formato colore e FPS. Seleziona la coppia e premi **Connetti**.
-Per cambiarla, disconnetti prima la camera. L'ultima coppia avviata con ricezione
-di entrambi gli stream viene salvata automaticamente in `discovered_config.json`.
-Il valore iniziale è RGB e depth 640×480 a 30 FPS, se disponibile.
-
-Il catalogo in `core/profiles.py` deriva dal datasheet D400 di marzo 2026,
-tabelle 4-3, 4-6, 4-9 e 4-11, pagine 75 e 78-81 del PDF nella cartella superiore.
-Lo scan legge soltanto i metadati dei sensori, senza avviare stream di prova.
-La UI filtra i modi del datasheet con quelli dichiarati dall'SDK e con il tipo
-USB rilevato. A ogni connessione apre soltanto la coppia selezionata, una volta;
-un errore viene mostrato senza provare altre configurazioni.
-
-Su USB 3 sono disponibili tutte le combinazioni delle modalità documentate ed
-esposte dall'SDK. Su USB 2 sono offerte solo le due coppie simultanee con FPS
-espliciti della tabella 4-11: colore 640×480 a 30 FPS con depth 640×480 a 15 FPS,
-oppure colore 424×240 a 30 FPS con depth 480×270 a 60 FPS. Questa è una selezione
-conservativa, non l'elenco completo delle combinazioni USB 2 potenzialmente usabili.
-Se modello, tipo USB o profili non sono leggibili, la connessione hardware è
-bloccata con un messaggio; la simulazione resta selezionabile esplicitamente.
-
-Il colore USB 3 a piena risoluzione è 1280×800. Il 1280×720 compare come nota di
-calibrazione nella tabella USB 3 e come modalità nella tabella USB 2.
-BGR8 e RGB8 sono accettati solo se esposti dall'SDK, oltre al formato YUYV
-(corrispondente al YUY2 del datasheet). FPS diversi fra RGB e depth sono ammessi,
-ma non assicurano sincronizzazione hardware. La disponibilità dichiarata non
-certifica la stabilità del cavo, del controller USB o del driver.
-
-## Struttura
+## Project structure
 
 ```
 realsense_app/
-├── main.py                    ← Entry point
+├── main.py                    ← Entry point (GUI)
 ├── requirements.txt           ← macOS Apple Silicon
 ├── requirements_orin.txt      ← Jetson AGX Orin
-├── check_camera.py            ← Diagnostica hardware
-├── install_macos.sh           ← Script installazione macOS
-├── core/camera.py             ← Driver RealSense
-├── core/profiles.py           ← Catalogo datasheet e filtro profili SDK
-├── calibration/calibrator.py  ← Calibrazione checkerboard
+├── install_macos.sh           ← macOS install script
+├── build_from_source.sh       ← Build pyrealsense2 from source (fallback)
+├── check_camera.py            ← Offline hardware diagnostics
+├── discover_formats.py        ← Single-profile manual probe
+├── test_stream.py             ← Minimal stream test
+├── core/camera.py             ← RealSense driver wrapper
+├── core/profiles.py           ← Datasheet catalog + SDK profile filter
+├── calibration/calibrator.py  ← Checkerboard calibration
 ├── trackers/                  ← MediaPipe, MoveNet, MMPose
-├── ui/                        ← Interfaccia PyQt5
-└── utils/recorder.py          ← Registrazione video
+├── ui/                        ← PyQt5 interface
+├── utils/recorder.py          ← Video recording
+└── tests/                     ← Hardware-free unit tests
 ```
 
-## Installazione macOS Apple Silicon (M1/M2/M3)
+## Installation
+
+### macOS Apple Silicon (M1/M2/M3)
 
 ```bash
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-# Binding SDK separato, se non già disponibile nell'ambiente:
+# RealSense SDK binding, if not already available:
 python -m pip install pyrealsense2-macosx
+# No compatible wheel? Build from source:
+bash build_from_source.sh
 ```
 
-## Avvio macOS
+### Jetson AGX Orin
 
 ```bash
-# Usa lo stesso interprete per installazione, diagnostica e GUI.
-python -c "import sys, pyrealsense2; print(sys.executable); print(pyrealsense2.__file__)"
-python test_stream.py
-python main.py
+sudo apt-get install -y python3-pyrealsense2 python3-pyqt5
+pip install -r requirements_orin.txt
+python main.py   # no sudo needed on Linux
 ```
 
-## Diagnostica camera
+## Tutorial: first session
+
+1. **Check your interpreter.** Use the same Python for install, diagnostics and GUI:
+   ```bash
+   python -c "import sys, pyrealsense2; print(sys.executable); print(pyrealsense2.__file__)"
+   ```
+2. **Plug in the camera** with a USB 3 cable directly into the Mac (avoid hubs),
+   and close any other app that uses it.
+3. **Test the stream:**
+   ```bash
+   python test_stream.py
+   ```
+   It exits with an error if the camera does not connect or does not produce frames.
+   On a USB access error on macOS, run it with `sudo` (see *Troubleshooting*).
+4. **Launch the GUI:**
+   ```bash
+   python main.py
+   ```
+5. **Connect.** The device scan (**🔍 Scan**) runs at startup. In the bar below
+   the device, pick the **Colore** (color) and **Depth (Z16)** profiles — resolution,
+   color format and FPS — then press **🔗 Connetti** (Connect). Start with the
+   default: RGB + depth 640×480 @ 30 FPS. To change profile, press
+   **✂️ Disconnetti** (Disconnect) first. The last working pair is saved
+   automatically to `discovered_config.json`.
+6. **Calibrate** (tab **🔬 Calibrazione**). Show a checkerboard to the camera and
+   capture frames with **📸 Cattura Frame** (or **⏱ Auto (2s)** for automatic
+   capture every 2 s), moving the board to different positions and angles. Then
+   press **🔬 Esegui Calibrazione** (Run calibration) and **💾 Salva** (Save).
+   Results go to `calibration/saved/`; reload them later with **📂 Carica** (Load).
+   **🎯 Overlay Calibrazione** shows the result on the live view.
+7. **Track poses** (tab **🏃 Pose Tracking**). Choose a tracker and model
+   (MediaPipe Full is the tested setup). **🔌 Rilascia tutti i tracker** frees
+   all loaded models.
+8. **Record.** Press **⏺ Avvia Registrazione** (Start recording). Files go to
+   `recordings/`. Keep sessions short: depth is kept in memory until the end.
+
+## Video profile selection
+
+The profile catalog in `core/profiles.py` comes from the D400 datasheet (March 2026),
+tables 4-3, 4-6, 4-9 and 4-11, PDF pages 75 and 78–81 in the parent folder.
+The scan reads only sensor metadata, without starting test streams. The UI filters
+datasheet modes by what the SDK reports and by the detected USB type. On each
+connection only the selected pair is opened, once; an error is shown without
+trying other configurations.
+
+- **USB 3:** every combination of documented modes exposed by the SDK. Full color
+  resolution is 1280×800 (1280×720 appears as a calibration note in the USB 3 table
+  and as a mode in the USB 2 table).
+- **USB 2:** only the two simultaneous pairs with explicit FPS from table 4-11 —
+  color 640×480 @ 30 + depth 640×480 @ 15, or color 424×240 @ 30 + depth 480×270 @ 60.
+  This is a conservative subset, not every possibly usable USB 2 combination.
+- If model, USB type or profiles cannot be read, hardware connection is blocked;
+  the simulated (Mock) camera can still be chosen explicitly. Mock mode does not
+  certify a hardware connection.
+
+BGR8 and RGB8 are accepted only if exposed by the SDK, plus YUYV (the datasheet's
+YUY2). Different FPS for RGB and depth are allowed but not hardware-synchronized.
+Reported availability does not certify the stability of the cable, USB controller
+or driver.
+
+## Troubleshooting
 
 ```bash
-# Se il driver restituisce un errore di accesso USB su macOS:
+# USB access error on macOS (libusb needs elevated privileges on macOS 12+):
 APP_PYTHON="$(python -c 'import sys; print(sys.executable)')"
 sudo "$APP_PYTHON" test_stream.py
 sudo "$APP_PYTHON" main.py
 
-# Questi comandi ora forniscono solo informazioni offline:
+# Offline information only (no driver import, no USB access):
 python check_camera.py
 python discover_formats.py --list
 ```
 
-La scansione automatica di 100 profili è stata rimossa, come i tentativi di
-streaming di `check_camera.py`. Senza opzioni entrambi gli script terminano
-senza importare il driver o accedere all'USB. Per eventuali prove future,
-`discover_formats.py` accetta un solo `--profile N` e non riprova dopo un errore;
-salva il tentativo prima di aprire la camera in `profile_probe_history.jsonl`.
-`--save` aggiorna il profilo dell'app solo dopo una prova riuscita.
-L'enumerazione di `check_camera.py` richiede l'opzione esplicita `--enumerate`.
-Queste opzioni non sono una soluzione al kernel panic e non vanno usate ora.
+- `failed to set power state` or `RS2_USB_STATUS_ACCESS`: the device is visible on
+  the USB bus but not accessible to the driver. Fix access before touching video
+  profiles. See the [SDK macOS install guide](https://github.com/realsenseai/librealsense/blob/master/doc/installation_osx.md).
+- The automatic 100-profile scan and the streaming attempts in `check_camera.py`
+  were removed. `check_camera.py --enumerate` explicitly enumerates devices without
+  streaming. `discover_formats.py --profile N` probes a single profile, never retries,
+  and logs the attempt to `profile_probe_history.jsonl` before opening the camera;
+  `--save` updates the app profile only after a successful probe. Its historical
+  candidate list is not the filtered catalog shown in the UI.
+- **Do not use these probing options for now**: they are not a fix for the kernel panic.
 
-Il dispositivo può essere visibile sul bus USB ma non accessibile al driver.
-`failed to set power state` e `RS2_USB_STATUS_ACCESS` indicano un problema di accesso
-da verificare prima dei profili video. La documentazione SDK descrive la necessità
-di privilegi elevati per libusb su macOS 12 e successivi:
-[installazione macOS](https://github.com/realsenseai/librealsense/blob/master/doc/installation_osx.md).
-Chiudi eventuali altre applicazioni che usano la camera.
-
-Lo scan parte all'avvio e mostra gli errori del driver. La modalità Mock va
-selezionata esplicitamente: non certifica una connessione hardware. Il test
-`test_stream.py` restituisce errore se la camera non si connette o non produce frame.
-La GUI salva automaticamente il profilo riuscito nella directory dell'app.
-L'opzione `--save` riguarda soltanto lo script diagnostico manuale, il cui elenco
-storico di candidati non è il catalogo filtrato mostrato nella UI.
-
-## Test senza hardware
+## Tests (no hardware)
 
 ```bash
 QT_QPA_PLATFORM=offscreen python -B - <<'PYTEST'
@@ -128,32 +156,21 @@ raise SystemExit(not result.wasSuccessful())
 PYTEST
 ```
 
-Il comando blocca l'import del driver nativo; le chiamate SDK e USB dei test sono
-simulate. I test usano le dipendenze dell'app e `unittest`, senza nuove dipendenze di test.
-Il contesto del progetto e le verifiche ancora necessarie sono in
-[`../project_context/CONTEXT.md`](../project_context/CONTEXT.md), fuori dal repository dell'app.
+The native driver import is blocked and SDK/USB calls are mocked. Tests use only the
+app's dependencies and `unittest`.
 
-## Installazione Jetson AGX Orin
+## Supported trackers
 
-```bash
-sudo apt-get install -y python3-pyrealsense2 python3-pyqt5
-pip install -r requirements_orin.txt
-python main.py   # no sudo necessario su Linux
-```
-
-## Tracker supportati
-
-| Tracker   | Modelli              | Piattaforma         |
+| Tracker   | Models               | Platform            |
 |-----------|----------------------|---------------------|
 | MediaPipe | lite / full / heavy  | macOS + Orin (CPU)  |
 | MoveNet   | lightning / thunder  | macOS (TF Metal)    |
 | MMPose    | human / wholebody    | Orin (CUDA)         |
 
-## Note macOS
+## macOS notes
 
-- Le wheel disponibili dipendono da Python e macOS: consulta il
-  [progetto del binding](https://github.com/cansik/pyrealsense2-macosx).
-- Verifica l'interprete: Homebrew e Anaconda possono avere dipendenze diverse.
-- La registrazione mantiene la depth in memoria. Evita sessioni lunghe finché
-  non viene introdotta una scrittura incrementale.
-# Realsense-D455f-Pose-Estimation
+- Available wheels depend on your Python and macOS versions: see the
+  [binding project](https://github.com/cansik/pyrealsense2-macosx).
+- Check which interpreter you use: Homebrew and Anaconda may ship different dependencies.
+- Recording keeps depth in memory. Avoid long sessions until incremental writing
+  is implemented.
