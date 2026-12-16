@@ -86,7 +86,7 @@ class MMPoseTracker(BaseTracker):
                     depth_val = 0.0
                     iy, ix = int(py), int(px)
                     if depth_frame is not None and 0 <= iy < depth_frame.shape[0] and 0 <= ix < depth_frame.shape[1]:
-                        depth_val = float(depth_frame[iy, ix]) * 0.001
+                        depth_val = float(depth_frame[iy, ix]) * self.depth_scale
                     keypoints.append(Keypoint(
                         name=COCO_KEYPOINTS[i] if i < len(COCO_KEYPOINTS) else f"kp_{i}",
                         x=px, y=py, z=depth_val, confidence=float(score),

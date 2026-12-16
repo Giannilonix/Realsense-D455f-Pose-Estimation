@@ -3,22 +3,22 @@
 # ============================================================
 #
 #  STEP 1 - Installa dipendenze:
-#    /opt/anaconda3/bin/pip install -r requirements.txt
+#    python -m pip install -r requirements.txt
 #
 #  STEP 2 - Binding RealSense (scegli UNO):
-#    Opzione A - wheel precompilata (Python <= 3.12):
-#      pip install pyrealsense2-macosx
+#    Opzione A - wheel compatibile con Python e macOS in uso:
+#      python -m pip install pyrealsense2-macosx
 #
-#    Opzione B - build da sorgente (Python 3.13, consigliata):
+#    Opzione B - build da sorgente se non esiste una wheel compatibile:
 #      bash build_from_source.sh
 #
-#  STEP 3 - Avvio (sudo obbligatorio su macOS):
-#    sudo /opt/anaconda3/bin/python main.py
+#  STEP 3 - Avvio (vedi README per gli errori di accesso USB su macOS):
+#    python main.py
 #
 # ============================================================
 
 opencv-python>=4.8.0
-numpy>=1.24.0,<2.0.0
+numpy>=1.24.0,<3.0.0
 Pillow>=10.0.0
 PyQt5>=5.15.0
 mediapipe>=0.10.0

@@ -28,6 +28,7 @@ class BaseTracker(ABC):
     def __init__(self):
         self._enabled = False
         self._initialized = False
+        self.depth_scale = 0.001  # Metres per raw depth unit; set from the camera.
 
     @abstractmethod
     def initialize(self) -> bool:

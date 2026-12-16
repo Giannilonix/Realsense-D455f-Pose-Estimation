@@ -14,6 +14,7 @@ from PyQt5.QtCore import Qt, QTimer, pyqtSlot, QThread, pyqtSignal
 from PyQt5.QtGui import QFont, QIcon
 
 from core.camera import RealSenseCamera, CameraConfig
+from core.profiles import available_profiles, config_profile, apply_profile, DEFAULT_PROFILE
 from ui.video_widget import VideoWidget
 from ui.avatar_widget import AvatarWidget
 from ui.calibration_panel import CalibrationPanel
@@ -29,31 +30,35 @@ class FrameProcessor(QThread):
         super().__init__(parent)
         self._camera = camera
         self._tracker_manager = None
-        self._running = False
+        self._running = True
         self._show_depth_values = True
         self._show_keypoint_names = False
+        self._last_timestamp = None
 
     def set_tracker_manager(self, manager):
         self._tracker_manager = manager
 
     def run(self):
-        self._running = True
         while self._running:
             frames = self._camera.get_frames()
             color = frames.get("color")
             depth = frames.get("depth")
             colorized = frames.get("colorized_depth")
 
-            if color is None:
+            timestamp = frames.get("timestamp")
+            if color is None or timestamp == self._last_timestamp:
                 time.sleep(0.01)
                 continue
+            self._last_timestamp = timestamp
 
             annotated = color.copy()
 
             # Applica tracker se attivi
             results = {}
             if self._tracker_manager and self._tracker_manager.get_active_trackers():
-                results = self._tracker_manager.process_frame(color, depth)
+                results = self._tracker_manager.process_frame(
+                    color, depth, depth_scale=self._camera.depth_scale
+                )
                 annotated = self._tracker_manager.draw_all(annotated)
 
                 # Overlay profondità sui keypoint
@@ -92,24 +97,21 @@ class FrameProcessor(QThread):
 
     def stop(self):
         self._running = False
-        self.wait(2000)
+        self.wait()
 
 
 
 
 class ScanThread(QThread):
-    """Thread separato per scan dispositivi.
-    Usa pipeline.start() invece di dl[i] per evitare segfault su arm64."""
+    """Run the isolated SDK scan without blocking the GUI."""
     devices_found = pyqtSignal(list)
 
+    def __init__(self, camera, parent=None):
+        super().__init__(parent)
+        self._camera = camera
+
     def run(self):
-        from core.camera import _probe_subprocess
-        try:
-            devices = _probe_subprocess()
-            self.devices_found.emit(devices)
-        except Exception as e:
-            print(f"[WARNING] ScanThread: {e}")
-            self.devices_found.emit([])
+        self.devices_found.emit(self._camera.list_devices())
 
 
 class ConnectThread(QThread):
@@ -122,12 +124,16 @@ class ConnectThread(QThread):
         self._serial = serial
 
     def run(self):
-        if self._serial is None:
-            self._camera.connect_mock()
-            self.connect_result.emit(True)
-        else:
-            ok = self._camera.connect(serial=self._serial)
-            self.connect_result.emit(ok)
+        try:
+            if self._serial is None:
+                self._camera.connect_mock()
+                ok = True
+            else:
+                ok = self._camera.connect(serial=self._serial)
+        except Exception as exc:
+            self._camera.last_error = str(exc)
+            ok = False
+        self.connect_result.emit(ok)
 
 class MainWindow(QMainWindow):
     """Finestra principale dell'applicazione."""
@@ -149,6 +155,8 @@ class MainWindow(QMainWindow):
         self._calib_panel = None
         self._tracking_panel = None
         self._show_calibration_overlay = False
+        self._detected_devices = {}
+        self._available_profiles = []
         self._scan_thread = None
         self._connect_thread = None
         self._latest_display_color = None
@@ -158,6 +166,7 @@ class MainWindow(QMainWindow):
         self._setup_ui()
         self._setup_menu()
         self._setup_status_bar()
+        QTimer.singleShot(0, self._scan_devices)
 
     def _setup_ui(self):
         central = QWidget()
@@ -182,6 +191,7 @@ class MainWindow(QMainWindow):
         self._cmb_device = QComboBox()
         self._cmb_device.setMinimumWidth(220)
         self._cmb_device.setPlaceholderText("Seleziona dispositivo...")
+        self._cmb_device.currentIndexChanged.connect(self._device_selected)
         conn_bar.addWidget(QLabel("Dispositivo:"))
         conn_bar.addWidget(self._cmb_device)
 
@@ -191,6 +201,7 @@ class MainWindow(QMainWindow):
 
         self._btn_connect = QPushButton("🔗 Connetti")
         self._btn_connect.setObjectName("btn_primary")
+        self._btn_connect.setEnabled(False)
         self._btn_connect.clicked.connect(self._connect_camera)
         conn_bar.addWidget(self._btn_connect)
 
@@ -201,6 +212,36 @@ class MainWindow(QMainWindow):
 
         conn_bar.addStretch()
         left_layout.addLayout(conn_bar)
+
+        profile_bar = QGridLayout()
+        self._cmb_color_resolution = QComboBox()
+        self._cmb_depth_resolution = QComboBox()
+        self._cmb_color_profile = QComboBox()
+        self._cmb_depth_profile = QComboBox()
+        self._profile_selectors = (
+            self._cmb_color_resolution, self._cmb_color_profile,
+            self._cmb_depth_resolution, self._cmb_depth_profile,
+        )
+        for selector in self._profile_selectors:
+            selector.setEnabled(False)
+        self._cmb_color_resolution.currentIndexChanged.connect(self._color_resolution_selected)
+        self._cmb_depth_resolution.currentIndexChanged.connect(self._depth_resolution_selected)
+        self._cmb_color_profile.currentIndexChanged.connect(self._color_profile_selected)
+        self._cmb_depth_profile.currentIndexChanged.connect(self._update_connect_enabled)
+        profile_bar.addWidget(QLabel("Risoluzione"), 0, 1)
+        profile_bar.addWidget(QLabel("FPS / formato"), 0, 2)
+        profile_bar.addWidget(QLabel("Colore RGB:"), 1, 0)
+        profile_bar.addWidget(self._cmb_color_resolution, 1, 1)
+        profile_bar.addWidget(self._cmb_color_profile, 1, 2)
+        profile_bar.addWidget(QLabel("Profondità:"), 2, 0)
+        profile_bar.addWidget(self._cmb_depth_resolution, 2, 1)
+        profile_bar.addWidget(self._cmb_depth_profile, 2, 2)
+        profile_bar.setColumnStretch(1, 1)
+        profile_bar.setColumnStretch(2, 1)
+        left_layout.addLayout(profile_bar)
+        self._lbl_profile_status = QLabel("Rileva la camera per leggere i profili disponibili.")
+        self._lbl_profile_status.setWordWrap(True)
+        left_layout.addWidget(self._lbl_profile_status)
 
         # View selector
         view_bar = QHBoxLayout()
@@ -356,13 +397,17 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot()
     def _scan_devices(self):
+        if self._camera.is_connected() or self._camera_task_running():
+            return
         self._btn_scan.setEnabled(False)
+        self._btn_connect.setEnabled(False)
         self._btn_scan.setText("⏳")
+        self._detected_devices = {}
         self._cmb_device.clear()
         self._cmb_device.addItem("Ricerca in corso...", userData=None)
         self.statusBar().showMessage("🔍 Ricerca dispositivi...")
 
-        self._scan_thread = ScanThread()
+        self._scan_thread = ScanThread(self._camera, self)
         self._scan_thread.devices_found.connect(self._on_devices_found)
         self._scan_thread.start()
 
@@ -370,6 +415,8 @@ class MainWindow(QMainWindow):
     def _on_devices_found(self, devices):
         self._btn_scan.setEnabled(True)
         self._btn_scan.setText("🔍 Scan")
+        self._detected_devices = {d["serial"]: d for d in devices}
+        self._cmb_device.blockSignals(True)
         self._cmb_device.clear()
         if devices:
             for d in devices:
@@ -378,19 +425,121 @@ class MainWindow(QMainWindow):
                 )
             self.statusBar().showMessage(f"✓ {len(devices)} dispositivo/i trovato/i")
         else:
-            self._cmb_device.addItem("▶ Modalità Mock (no hardware)", userData=None)
-            self.statusBar().showMessage(
-                "Nessuna camera. Usa Mock oppure: sudo /path/venv/bin/python main.py"
-            )
+            self.statusBar().showMessage(self._camera.last_error)
+            self._cmb_device.addItem("Nessuna camera rilevata", userData="UNAVAILABLE")
+            self._cmb_device.model().item(0).setEnabled(False)
+        self._cmb_device.addItem("▶ Modalità Mock (no hardware)", userData=None)
+        self._cmb_device.setCurrentIndex(0)
+        self._cmb_device.blockSignals(False)
+        self._device_selected()
+        self._cmb_device.setToolTip(self._camera.last_error)
+
+    @staticmethod
+    def _set_profile_choices(combo, choices, label, preferred):
+        """Replace choices without firing callbacks for intermediate selections."""
+        combo.blockSignals(True)
+        combo.clear()
+        for choice in choices:
+            combo.addItem(label(choice), choice)
+        if preferred in choices:
+            combo.setCurrentIndex(choices.index(preferred))
+        combo.blockSignals(False)
+
+    def _device_selected(self):
+        self._available_profiles = []
+        # Do not carry a previous device's transient selections into this one.
+        for selector in self._profile_selectors:
+            selector.blockSignals(True)
+            selector.clear()
+            selector.blockSignals(False)
+        device = self._detected_devices.get(self._cmb_device.currentData())
+        preferred = config_profile(self._camera.config)
+        if device:
+            try:
+                self._available_profiles = available_profiles(device)
+                if preferred not in self._available_profiles:
+                    preferred = DEFAULT_PROFILE if DEFAULT_PROFILE in self._available_profiles else self._available_profiles[0]
+                note = "Coppie USB 2 limitate agli esempi del datasheet." if str(device.get("usb_type", "")).startswith("2.") else ""
+                self._lbl_profile_status.setText(
+                    f"USB {device['usb_type']}: profili dichiarati dalla camera e presenti nel datasheet. {note}")
+            except ValueError as exc:
+                self._lbl_profile_status.setText(str(exc))
+        else:
+            self._lbl_profile_status.setText("Simulazione: nessun profilo hardware." if self._cmb_device.currentData() is None
+                                             else "Nessun profilo hardware disponibile.")
+        sizes = sorted({p[:2] for p in self._available_profiles}, reverse=True)
+        self._set_profile_choices(self._cmb_color_resolution, sizes,
+                                  lambda size: f"{size[0]}×{size[1]}", preferred[:2])
+        self._color_resolution_selected()
+
+    def _color_resolution_selected(self):
+        size = self._cmb_color_resolution.currentData()
+        colors = sorted({p[:4] for p in self._available_profiles if p[:2] == size},
+                        key=lambda c: (c[3], ("bgr8", "rgb8", "yuyv").index(c[2])))
+        preferred = config_profile(self._camera.config)[:4]
+        if colors and preferred not in colors:
+            preferred = min(colors, key=lambda c: abs(c[3] - 30))
+        self._set_profile_choices(self._cmb_color_profile, colors,
+                                  lambda c: f"{c[3]} FPS / {c[2].upper()}", preferred)
+        self._color_profile_selected()
+
+    def _color_profile_selected(self):
+        color = self._cmb_color_profile.currentData()
+        sizes = sorted({p[4:6] for p in self._available_profiles if p[:4] == color}, reverse=True)
+        previous = self._cmb_depth_resolution.currentData()
+        preferred = previous if previous in sizes else config_profile(self._camera.config)[4:6]
+        self._set_profile_choices(self._cmb_depth_resolution, sizes,
+                                  lambda size: f"{size[0]}×{size[1]}", preferred)
+        self._depth_resolution_selected()
+
+    def _depth_resolution_selected(self):
+        color = self._cmb_color_profile.currentData()
+        size = self._cmb_depth_resolution.currentData()
+        depths = sorted({p[4:] for p in self._available_profiles
+                         if p[:4] == color and p[4:6] == size},
+                        key=lambda d: d[2])
+        previous = self._cmb_depth_profile.currentData()
+        preferred = previous if previous in depths else config_profile(self._camera.config)[4:]
+        if depths and preferred not in depths:
+            preferred = min(depths, key=lambda d: abs(d[2] - 30))
+        self._set_profile_choices(self._cmb_depth_profile, depths,
+                                  lambda d: f"{d[2]} FPS / Z16", preferred)
+        self._update_connect_enabled()
+
+    def _update_connect_enabled(self):
+        idle = self._btn_scan.isEnabled() and not self._camera.is_connected()
+        real = self._cmb_device.currentData() in self._detected_devices
+        valid = self._cmb_color_profile.currentData() is not None and self._cmb_depth_profile.currentData() is not None
+        mock = self._cmb_device.currentIndex() >= 0 and self._cmb_device.currentData() is None
+        self._btn_connect.setEnabled(idle and (mock or (real and valid)))
+        for selector in self._profile_selectors:
+            selector.setEnabled(idle and real and valid)
+
+    def _camera_task_running(self):
+        return any(t is not None and t.isRunning()
+                   for t in (self._scan_thread, self._connect_thread))
 
     @pyqtSlot()
     def _connect_camera(self):
+        if self._camera.is_connected() or self._camera_task_running():
+            return
+        if self._cmb_device.currentIndex() < 0 or self._cmb_device.currentData() == "UNAVAILABLE":
+            return
         serial = self._cmb_device.currentData()  # None = mock
+        if serial is not None:
+            color, depth = self._cmb_color_profile.currentData(), self._cmb_depth_profile.currentData()
+            if color is None or depth is None or color + depth not in self._available_profiles:
+                return
+            apply_profile(self._camera.config, color + depth)
         self._btn_connect.setEnabled(False)
+        self._btn_scan.setEnabled(False)
+        self._cmb_device.setEnabled(False)
+        for selector in self._profile_selectors:
+            selector.setEnabled(False)
         self._btn_connect.setText("⏳ Connessione...")
         self.statusBar().showMessage("Connessione in corso...")
 
-        self._connect_thread = ConnectThread(self._camera, serial)
+        self._connect_thread = ConnectThread(self._camera, serial, self)
         self._connect_thread.connect_result.connect(self._on_connect_result)
         self._connect_thread.start()
 
@@ -404,10 +553,16 @@ class MainWindow(QMainWindow):
             self._update_camera_info()
             self._start_display_timer()
             self._start_frame_processor()
-            self.statusBar().showMessage("✓ Camera connessa")
+            self.statusBar().showMessage(
+                "Modalità simulazione attiva" if self._camera.device is None
+                else (self._camera.last_warning or "✓ Camera connessa")
+            )
         else:
             self._btn_connect.setEnabled(True)
-            self.statusBar().showMessage("❌ Connessione fallita")
+            self._btn_scan.setEnabled(True)
+            self._cmb_device.setEnabled(True)
+            self._update_connect_enabled()
+            self.statusBar().showMessage(f"Connessione fallita: {self._camera.last_error}")
 
     @pyqtSlot()
     def _disconnect_camera(self):
@@ -415,7 +570,9 @@ class MainWindow(QMainWindow):
         self._stop_frame_processor()
         self._display_timer.stop()
         self._camera.disconnect()
-        self._btn_connect.setEnabled(True)
+        self._btn_scan.setEnabled(True)
+        self._cmb_device.setEnabled(True)
+        self._update_connect_enabled()
         self._btn_disconnect.setEnabled(False)
         self._btn_record.setEnabled(False)
         self._video_color.clear_frame()
@@ -485,8 +642,9 @@ class MainWindow(QMainWindow):
         display_color = self._latest_display_color
         if display_color is None:
             display_color = color
-        if self._show_calibration_overlay and self._calib_panel:
+        if self._calib_panel:
             self._calib_panel.set_current_frame(color)
+        if self._show_calibration_overlay and self._calib_panel:
             display_color = self._calib_panel.get_detection_overlay(color)
 
         self._video_color.update_frame(display_color)
@@ -549,7 +707,14 @@ class MainWindow(QMainWindow):
             self._stop_recording()
 
     def _start_recording(self):
-        session_dir = self._recorder.start(fps=30)
+        color = self._camera.get_frames().get("color")
+        if color is None:
+            self.statusBar().showMessage("Attendi il primo frame prima di registrare")
+            return
+        h, w = color.shape[:2]
+        session_dir = self._recorder.start(
+            fps=self._camera.config.COLOR_FPS, frame_size=(w, h)
+        )
         if session_dir:
             self._btn_record.setText("⏹ Stop Registrazione")
             self._btn_record.setObjectName("btn_danger")
@@ -601,6 +766,10 @@ class MainWindow(QMainWindow):
             self.showFullScreen()
 
     def closeEvent(self, event):
+        if self._camera_task_running():
+            self.statusBar().showMessage("Attendi il completamento della ricerca o connessione prima di chiudere")
+            event.ignore()
+            return
         self._stop_recording()
         self._stop_frame_processor()
         self._display_timer.stop()

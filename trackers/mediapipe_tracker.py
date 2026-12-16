@@ -164,7 +164,7 @@ class MediaPipeTracker(BaseTracker):
             # Profondità da depth frame se disponibile
             depth_val = 0.0
             if depth_frame is not None and 0 <= py < depth_frame.shape[0] and 0 <= px < depth_frame.shape[1]:
-                depth_val = float(depth_frame[py, px]) * 0.001  # mm → m
+                depth_val = float(depth_frame[py, px]) * self.depth_scale
             confidence = getattr(lm, "visibility", None)
             if confidence is None:
                 confidence = getattr(lm, "presence", 1.0)

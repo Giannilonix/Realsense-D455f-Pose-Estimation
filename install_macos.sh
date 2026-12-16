@@ -27,23 +27,21 @@ echo "venv: $VIRTUAL_ENV"
 # Step 1: rimuovi versioni precedenti
 echo ""
 echo "[1] Rimozione versioni precedenti..."
-pip uninstall -y pyrealsense2 pyrealsense2-macosx pyrealsense2-mac 2>/dev/null || true
+python3 -m pip uninstall -y pyrealsense2 pyrealsense2-macosx pyrealsense2-mac
 
 # Step 2: installa dal repository cansik (wheel precompilate per arm64)
 echo ""
 echo "[2] Installazione pyrealsense2 per Apple Silicon..."
 echo "    (wheel precompilate da cansik/pyrealsense2-macosx)"
 
-pip install pyrealsense2 \
-    -f https://github.com/cansik/pyrealsense2-macosx/releases \
-    --no-cache-dir
+python3 -m pip install pyrealsense2-macosx --no-cache-dir
 
 # Step 3: verifica import
 echo ""
 echo "[3] Verifica importazione..."
 python3 -c "
 import pyrealsense2 as rs
-print(f'    OK: pyrealsense2 {rs.__version__}')
+print('    OK: pyrealsense2', getattr(rs, '__version__', 'unknown'))
 print(f'    Path: {rs.__file__}')
 "
 

@@ -88,7 +88,7 @@ class PoseNetTracker(BaseTracker):
                 px, py = int(kx * w), int(ky * h)
                 depth_val = 0.0
                 if depth_frame is not None and 0 <= py < depth_frame.shape[0] and 0 <= px < depth_frame.shape[1]:
-                    depth_val = float(depth_frame[py, px]) * 0.001
+                    depth_val = float(depth_frame[py, px]) * self.depth_scale
                 keypoints.append(Keypoint(
                     name=COCO_KEYPOINTS[i] if i < len(COCO_KEYPOINTS) else f"kp_{i}",
                     x=float(px), y=float(py),

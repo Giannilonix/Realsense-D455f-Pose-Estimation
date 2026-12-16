@@ -77,6 +77,11 @@ class VideoRecorder:
         self._color_writer = cv2.VideoWriter(
             color_path, fourcc, fps, frame_size
         )
+        if not self._color_writer.isOpened():
+            self._color_writer.release()
+            self._color_writer = None
+            print(f"[ERROR] Cannot open video writer: {color_path}")
+            return ""
         self._session.files["color_video"] = color_path
 
         # Prepare depth & metadata accumulators
@@ -153,7 +158,7 @@ class VideoRecorder:
 
         # Attendi flush buffer
         if self._write_thread and self._write_thread.is_alive():
-            self._write_thread.join(timeout=5.0)
+            self._write_thread.join()
 
         # Chiudi video writer
         if self._color_writer:

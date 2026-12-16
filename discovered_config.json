@@ -1,0 +1,14 @@
+{
+  "color": {
+    "w": 1280,
+    "h": 800,
+    "fmt": "bgr8",
+    "fps": 30
+  },
+  "depth": {
+    "w": 640,
+    "h": 480,
+    "fps": 15
+  },
+  "source": "Explicit selection; RGB and depth frames received"
+}
